@@ -280,10 +280,13 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
+  .todo-edit,
   .todo-delete {
     transform: translateX(5px);
   }
 
+  .todo-row:hover .todo-edit,
+  .todo-row:focus-within .todo-edit,
   .todo-row:hover .todo-delete,
   .todo-row:focus-within .todo-delete {
     transform: translateX(0);

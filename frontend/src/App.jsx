@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import "./App.css";
 import "./App.motion.css";
 
-const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
+const API_URL = import.meta.env.VITE_API_URL_MSC ?? "http://localhost:8000";
 
 async function request(path, { method = "GET", body, signal } = {}) {
   let response;
@@ -39,6 +39,32 @@ export default function App() {
   const [title, setTitle] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [panelWidth, setPanelWidth] = useState(520);
+  const resizeDrag = useRef(null);
+
+  function startResize(event, side) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const panel = event.currentTarget.parentElement;
+    const container = panel.parentElement;
+    const styles = getComputedStyle(container);
+    resizeDrag.current = {
+      x: event.clientX,
+      width: panel.getBoundingClientRect().width,
+      max: Math.min(820, container.clientWidth - parseFloat(styles.paddingLeft) - parseFloat(styles.paddingRight)),
+      side,
+    };
+  }
+
+  function resizePanel(event) {
+    const drag = resizeDrag.current;
+    if (!drag) return;
+    const width = drag.width + (event.clientX - drag.x) * (drag.side === "right" ? 2 : -2);
+    setPanelWidth(Math.max(Math.min(360, drag.max), Math.min(drag.max, width)));
+  }
   const [error, setError] = useState(null);
   const loadController = useRef(null);
   const taskElements = useRef(new Map());
@@ -116,6 +142,23 @@ export default function App() {
     });
   }
 
+  function renameTodo(event, todo) {
+    event.preventDefault();
+    const nextTitle = editTitle.trim();
+    if (controlsDisabled || !nextTitle || nextTitle.length > 120) return;
+    if (nextTitle === todo.title) {
+      setEditingId(null);
+      return;
+    }
+    save(async () => {
+      await request(`/todos/${encodeURIComponent(todo.id)}`, {
+        method: "PATCH",
+        body: { title: nextTitle },
+      });
+      setEditingId(null);
+    });
+  }
+
   function toggleTodo(todo, completed) {
     save(() =>
       request(`/todos/${encodeURIComponent(todo.id)}`, {
@@ -172,6 +215,24 @@ export default function App() {
     });
   }
 
+  function deleteAllTodos() {
+    if (controlsDisabled || todos.length === 0) return;
+
+    save(async () => {
+      const results = await Promise.allSettled(
+        todos.map((todo) =>
+          request(`/deleteTodo/${encodeURIComponent(todo.id)}`, {
+            method: "DELETE",
+          }),
+        ),
+      );
+
+      if (results.some((result) => result.status === "rejected")) {
+        throw new Error("ลบบางรายการไม่สำเร็จ กรุณาตรวจสอบรายการที่เหลือแล้วลองอีกครั้ง");
+      }
+    });
+  }
+
   function toggleAllTodos() {
     const completed = !allCompleted;
     const todosToUpdate = todos.filter(
@@ -196,7 +257,31 @@ export default function App() {
   }
 
   return (
-    <main className="todo-page">
+    <main className="todo-page" style={{ "--panel-width": `${panelWidth}px` }}>
+      {["left", "right"].map((side) => (
+        <div
+          key={side}
+          className={`todo-resize-edge todo-resize-edge-${side}`}
+          role="separator"
+          aria-label="Resize Todo panel"
+          aria-orientation="vertical"
+          aria-valuemin={360}
+          aria-valuemax={820}
+          aria-valuenow={Math.round(panelWidth)}
+          tabIndex={0}
+          onPointerDown={(event) => startResize(event, side)}
+          onPointerMove={resizePanel}
+          onPointerUp={() => { resizeDrag.current = null; }}
+          onPointerCancel={() => { resizeDrag.current = null; }}
+          onLostPointerCapture={() => { resizeDrag.current = null; }}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+            event.preventDefault();
+            const direction = (event.key === "ArrowRight" ? 1 : -1) * (side === "right" ? 1 : -1);
+            setPanelWidth((width) => Math.max(360, Math.min(820, width + direction * 20)));
+          }}
+        />
+      ))}
       <header className="todo-header">
         <div className="todo-heading-group">
           <h1>My Tasks</h1>
@@ -254,6 +339,15 @@ export default function App() {
             <span>Completed</span>
           </button>
         </div>
+
+        <button
+          className="todo-delete-all"
+          type="button"
+          onClick={deleteAllTodos}
+          disabled={controlsDisabled || todos.length === 0}
+        >
+          Delete all
+        </button>
 
         <div className="todo-scroll-area" aria-busy={loading || saving} data-empty={isEmpty}>
         {error && (
@@ -317,6 +411,28 @@ export default function App() {
                 else taskElements.current.delete(todo.id);
               }}
             >
+              {editingId === todo.id ? (
+                <form className="todo-edit-form" onSubmit={(event) => renameTodo(event, todo)}>
+                  <input
+                    aria-label="ชื่อ task ใหม่"
+                    value={editTitle}
+                    onChange={(event) => setEditTitle(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape" && !saving) setEditingId(null);
+                    }}
+                    maxLength={120}
+                    required
+                    autoFocus
+                    disabled={controlsDisabled}
+                  />
+                  <button type="submit" aria-label="บันทึกชื่อ" title="บันทึก" disabled={controlsDisabled || !editTitle.trim()}>
+                    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m5 12 4 4L19 6" /></svg>
+                  </button>
+                  <button type="button" aria-label="ยกเลิกการแก้ไข" title="ยกเลิก" onClick={() => setEditingId(null)} disabled={saving}>
+                    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+                  </button>
+                </form>
+              ) : (
               <label className="todo-task">
                 <input
                   type="checkbox"
@@ -326,6 +442,25 @@ export default function App() {
                 />
                 <span>{todo.title}</span>
               </label>
+              )}
+
+              {editingId !== todo.id && (
+                <button
+                  className="todo-edit"
+                  type="button"
+                  aria-label={`แก้ไขชื่อ ${todo.title}`}
+                  title="แก้ไขชื่อ"
+                  onClick={() => {
+                    setEditingId(todo.id);
+                    setEditTitle(todo.title);
+                  }}
+                  disabled={controlsDisabled}
+                >
+                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path d="m14 5 5 5M4 20l5-1L20 8a2.1 2.1 0 0 0-5-5L4 14l-1 6Z" />
+                  </svg>
+                </button>
+              )}
 
               <button
                 className="todo-delete"
